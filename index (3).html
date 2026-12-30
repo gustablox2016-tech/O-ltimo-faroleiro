@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>O Último Faroleiro</title>
+<meta name="claude:search" content="Jogo de terror em estilo analog horror e fita VHS. O jogador é o último faroleiro e explora o porão do farol em primeira pessoa para achar 10 partes de ferro, montar um submarino e fugir antes da onda, enquanto algo afogado o persegue.">
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden;background:#020403;color:#d8dccb;font:20px/1.3 VT323,monospace;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated}
+#hud,#tela{position:fixed;inset:0;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px calc(env(safe-area-inset-bottom,0px) + 12px)}
+#hud{pointer-events:none;display:none;flex-direction:column;justify-content:space-between;text-shadow:2px 0 #a8201a,-2px 0 #1c6f7a}
+.l{display:flex;justify-content:space-between}
+#msg{white-space:pre-line;text-align:center;font-size:24px;margin-bottom:40px}
+#tela{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;background:rgba(2,4,3,.93);overflow:auto}
+h1{font-size:clamp(40px,13vw,84px);line-height:.9;margin:0 0 16px;font-weight:400;text-shadow:3px 0 #a8201a,-3px 0 #1c6f7a}
+p{max-width:32ch;margin:0 0 16px;white-space:pre-line}
+button{font:26px VT323,monospace;background:#d8dccb;color:#020403;border:0;padding:10px 22px}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="hud"><div><div class="l"><span>● REC</span><span id="t"></span></div><div class="l"><span id="n"></span><span id="s"></span></div></div><div id="msg"></div></div>
+<div id="tela"><h1 id="h">O Último Faroleiro</h1><p id="p">O mar engoliu o seu país. Sobrou o farol, e você está trancado nele.</p><button id="b">Tocar a fita</button></div>
+<script>
+const $=i=>document.getElementById(i),cv=$('c'),x=cv.getContext('2d');
+const N=17,FOV=1.1;let W,H,map,px,py,a,parts,got,mon,time,state='intro',cena=0,msgT=0,path=0,last=0,bip=0,Z=[];
+function size(){W=200;H=Math.round(W*innerHeight/innerWidth);if(H<120){H=150;W=Math.round(H*innerWidth/innerHeight)}cv.width=W;cv.height=H}
+addEventListener('resize',size);size();
+const rnd=n=>Math.random()*n|0;
+function gerar(){
+ map=[...Array(N)].map(()=>Array(N).fill(1));
+ const st=[[1,1]];map[1][1]=0;
+ while(st.length){const[cx,cy]=st[st.length-1];
+  const v=[[2,0],[-2,0],[0,2],[0,-2]].filter(([dx,dy])=>map[cy+dy]&&map[cy+dy][cx+dx]===1&&cx+dx>0&&cx+dx<N-1);
+  if(!v.length){st.pop();continue}
+  const[dx,dy]=v[rnd(v.length)];map[cy+dy/2][cx+dx/2]=0;map[cy+dy][cx+dx]=0;st.push([cx+dx,cy+dy])}
+ for(let i=0;i<30;i++)map[1+rnd(N-2)][1+rnd(N-2)]=0;
+ for(let j=1;j<4;j++)for(let i=1;i<4;i++)map[j][i]=0;
+ const livres=[];for(let j=1;j<N-1;j++)for(let i=1;i<N-1;i++)if(!map[j][i]&&i+j>9)livres.push({x:i+.5,y:j+.5});
+ parts=[];while(parts.length<10){const p=livres.splice(rnd(livres.length),1)[0];parts.push(p)}
+ px=1.5;py=1.5;a=.7;got=0;mon=null;time=420;
+}
+/* som */
+let ac,ng;
+function audio(){if(ac)return;try{ac=new(window.AudioContext||window.webkitAudioContext)();
+ const o=ac.createOscillator(),g=ac.createGain();o.type='sawtooth';o.frequency.value=41;g.gain.value=.05;o.connect(g).connect(ac.destination);o.start();
+ const b=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+ const s=ac.createBufferSource();s.buffer=b;s.loop=true;ng=ac.createGain();ng.gain.value=.015;s.connect(ng).connect(ac.destination);s.start()}catch(e){}}
+function tom(f,d,v,t='square'){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.type=t;o.frequency.value=f;g.gain.setValueAtTime(v,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+function msg(s,t=4){$('msg').textContent=s;msgT=t}
+let atual;
+function resmungo(t){if(!ac)return;const n=Math.min(22,Math.ceil(t.length/3)),ini=ac.currentTime;
+ const o=ac.createOscillator(),f=ac.createBiquadFilter(),g=ac.createGain();o.type='sawtooth';f.type='bandpass';f.Q.value=5;g.gain.value=0;o.connect(f).connect(g).connect(ac.destination);
+ for(let i=0;i<n;i++){const q=ini+i*.13;o.frequency.setValueAtTime(95+rnd(35),q);f.frequency.setValueAtTime([350,500,700,900,1200][rnd(5)],q);g.gain.setValueAtTime(0,q);g.gain.linearRampToValueAtTime(.5,q+.03);g.gain.linearRampToValueAtTime(0,q+.11)}
+ o.start(ini);o.stop(ini+n*.13+.1)}
+function fala(t){const s=window.speechSynthesis;msg('“'+t+'”',5);if(!s||!s.getVoices().length)resmungo(t);if(!s)return;
+ try{s.cancel();const u=atual=new SpeechSynthesisUtterance(t);u.lang='pt-BR';u.pitch=.7;u.rate=.95;const v=s.getVoices().find(v=>/^pt[-_]BR/i.test(v.lang));if(v)u.voice=v;let ok=0;u.onstart=()=>ok=1;s.speak(u);
+  if(s.getVoices().length)setTimeout(()=>{if(!ok&&atual===u){s.cancel();resmungo(t)}},1200)}catch(e){resmungo(t)}}
+function tela(h,p,b){$('h').textContent=h;$('p').textContent=p;$('b').textContent=b;$('tela').style.display='flex';$('hud').style.display='none'}
+function abrir(){$('tela').style.display='none';$('hud').style.display='flex';$('t').textContent=$('n').textContent=$('s').textContent='';msg('')}
+function jogar(){gerar();state='jogo';mx=my=0;if(ng)ng.gain.value=.015;abrir();fala('Preciso achar dez partes de ferro.');msg('“Preciso achar dez partes de ferro.”\nEsquerda anda, direita olha.',7)}
+$('b').onclick=()=>{audio();if(ac)ac.resume();try{speechSynthesis.speak(new SpeechSynthesisUtterance(' '))}catch(e){}
+ if(state==='intro'){state='cut';cena=0;abrir();tom(60,7,.12,'sawtooth')}else jogar()};
+function poli(c,p){x.fillStyle=c;x.beginPath();p.forEach((q,i)=>i?x.lineTo(...q):x.moveTo(...q));x.fill()}
+function janela(s){
+ const y0=H*.46,f=W,olho=5,k=Math.min(1,s/5),wz=3+57*(1-k*k);
+ ret('#0a1312',-20,-20,W+40,y0+20);ret('#10231f',-20,y0,W+40,H);
+ const mar=(de,ate)=>{for(let z=de;z>ate;z*=.86){const y=y0+olho*f/z;for(let X=-20;X<W+20;X+=8)ret(`rgba(120,160,145,${Math.min(.5,3/z)})`,X+Math.sin(z*3+s*2+X)*6,y+Math.sin(X/14+s*3+z)*f*.3/z,6,1)}};
+ mar(90,wz);
+ const alt=4+10*k,crista=[];
+ for(let X=-20;X<=W+20;X+=10)crista.push([X,y0-(alt-olho+Math.sin(X/23+s*2)*1.2+Math.sin(X/9-s*3)*.5)*f/wz]);
+ const pe=y0+olho*f/wz;
+ poli('#1b3d37',[...crista,[W+20,pe],[-20,pe]]);
+ for(const[X,Y]of crista)for(let i=0;i<9;i++)ret('#b8d2c6',X+rnd(10),Y+rnd(Math.min(40,f*1.5/wz)),2,1);
+ for(let X=-20;X<W+20;X+=7)ret('rgba(0,0,0,.3)',X+Math.sin(X)*3,y0-(alt-olho-2)*f/wz,2,Math.max(0,(alt-2)*f/wz));
+ mar(wz,3);
+ /* moldura da janela e parapeito */
+ const e=W*.09;ret('#050706',-20,-20,e+20,H+40);ret('#050706',W-e,-20,e+20,H+40);ret('#050706',-20,-20,W+40,H*.14);
+ ret('#050706',W/2-2,0,4,H*.82);ret('#050706',0,H*.34,W,4);ret('#17130e',-20,H*.8,W+40,H);ret('#3a2e1f',-20,H*.8,W+40,3);
+ ret('#000',W*.14,H*.79,22,9);ret('#000',W*.72,H*.79,22,9);
+}
+function escada(s){
+ const t=Math.max(0,s-5.4),cz=Math.min(11,t*2.8),f=W*.8,cy=H*.4,camY=-cz*.45+Math.abs(Math.sin(cz*3.2))*.12;
+ const P=(X,Y,z)=>{z=Math.max(.15,z-cz);return[W/2+X*f/z,cy-(Y-camY)*f/z]};
+ const cor=(r,g,b,z)=>{const l=Math.max(.04,1-(z-cz)/7)*(Math.random()<.02?.4:1);return`rgb(${r*l|0},${g*l|0},${b*l|0})`};
+ ret('#000',-20,-20,W+40,H+40);
+ for(let i=17;i>=0;i--){if(i+1<=cz+.15)continue;const z=i,w=i+1,y=-1.5-i*.45,n=y-.45;
+  poli(cor(70,84,72,z),[P(-1.2,2-i*.45,z),P(-1.2,1.55-i*.45,w),P(-1.2,n,w),P(-1.2,y,z)]);
+  poli(cor(52,64,55,z),[P(1.2,2-i*.45,z),P(1.2,1.55-i*.45,w),P(1.2,n,w),P(1.2,y,z)]);
+  poli(cor(34,40,35,z),[P(-1.2,2-i*.45,z),P(1.2,2-i*.45,z),P(1.2,1.55-i*.45,w),P(-1.2,1.55-i*.45,w)]);
+  poli(cor(125,108,80,z),[P(-1.2,y,z),P(1.2,y,z),P(1.2,y,w),P(-1.2,y,w)]);
+  poli(cor(55,46,34,z),[P(-1.2,y,w),P(1.2,y,w),P(1.2,n,w),P(-1.2,n,w)]);
+ }
+ /* água descendo atrás de você */
+ if(t>2)for(let i=0;i<(t-2)*60;i++)ret('rgba(150,190,175,.5)',rnd(W),rnd(H),1,3+rnd(9));
+}
+function cutscene(dt){
+ const antes=cena;cena+=dt;const s=cena,passou=v=>antes<v&&s>=v;
+ if(passou(.3))fala('Uma onda está vindo!');
+ if(passou(3)){fala('Ela vai derrubar o farol!');tom(700,1,.06)}
+ if(passou(5.4)){fala('Preciso ir para o porão. Agora!');if(ng)ng.gain.value=.09}
+ if(s>5.6&&s<9&&(antes*2.8|0)!==(s*2.8|0))tom(65,.18,.25,'triangle');
+ if(passou(9.3)){tom(45,1.2,.4,'sawtooth');msg('')}
+ const treme=s>3?Math.min(5,(s-3)*2):0,giro=Math.max(0,Math.min(1,(s-4.9)));
+ x.save();x.translate((Math.random()-.5)*treme,(Math.random()-.5)*treme);
+ if(giro<.5){x.translate(giro*2*W,0);janela(s)}else{x.translate(-(1-giro)*2*W,0);escada(s)}
+ x.restore();
+ if(s>9.2)ret(`rgba(0,0,0,${Math.min(1,(s-9.2)*4)})`,0,0,W,H);
+ if(s>10.4)jogar();
+}
+/* controles */
+const K={},T={};let mx=0,my=0;
+onkeydown=e=>K[e.key.toLowerCase()]=1;onkeyup=e=>K[e.key.toLowerCase()]=0;
+cv.onpointerdown=e=>{T[e.pointerId]={mv:e.clientX<innerWidth/2,x:e.clientX,y:e.clientY}};
+cv.onpointermove=e=>{const t=T[e.pointerId];if(!t)return;if(t.mv){mx=Math.max(-1,Math.min(1,(e.clientX-t.x)/45));my=Math.max(-1,Math.min(1,(t.y-e.clientY)/45))}else{a+=(e.clientX-t.x)*.008;t.x=e.clientX}};
+onpointerup=onpointercancel=e=>{if(T[e.pointerId]&&T[e.pointerId].mv)mx=my=0;delete T[e.pointerId]};
+const solid=(i,j)=>map[j|0][i|0];
+function andar(dx,dy){const r=.2;if(!solid(px+dx+Math.sign(dx)*r,py))px+=dx;if(!solid(px,py+dy+Math.sign(dy)*r))py+=dy}
+function ve(o){const dx=o.x-px,dy=o.y-py,d=Math.hypot(dx,dy);for(let t=.1;t<d;t+=.1)if(solid(px+dx*t/d,py+dy*t/d))return false;return true}
+const ang=o=>{let r=Math.atan2(o.y-py,o.x-px)-a;return Math.atan2(Math.sin(r),Math.cos(r))};
+/* o afogado segue o caminho mais curto */
+function proximo(){const s=(px|0)+(py|0)*N,m=(mon.x|0)+(mon.y|0)*N;if(s===m)return{x:px,y:py};
+ const prev={[s]:s},q=[s];for(let h=0;h<q.length;h++){const c=q[h];for(const d of[1,-1,N,-N]){const n=c+d;if(prev[n]===undefined&&!map[n/N|0][n%N]){prev[n]=c;q.push(n)}}}
+ const n=prev[m];return{x:n%N+.5,y:(n/N|0)+.5}}
+function fim(venceu,texto){state='fim';tom(venceu?220:55,2,.25,'sawtooth');mx=my=0;tela(venceu?'Você submergiu':'Fim da fita',texto,'Rebobinar')}
+function update(dt){
+ time-=dt;msgT-=dt;if(msgT<0)$('msg').textContent='';
+ if(K.arrowleft)a-=2*dt;if(K.arrowright)a+=2*dt;
+ const f=(K.w||K.arrowup?1:0)-(K.s||K.arrowdown?1:0)+my,l=(K.d?1:0)-(K.a?1:0)+mx,v=1.9*dt;
+ andar((Math.cos(a)*f-Math.sin(a)*l)*v,(Math.sin(a)*f+Math.cos(a)*l)*v);
+ parts=parts.filter(p=>{if(Math.hypot(p.x-px,p.y-py)>.55)return true;got++;tom(130,.5,.2,'triangle');tom(520,.2,.08);
+  if(got===2){const far=[[N-1.5,N-1.5],[N-1.5,1.5],[1.5,N-1.5]].sort((q,r)=>Math.hypot(r[0]-px,r[1]-py)-Math.hypot(q[0]-px,q[1]-py))[0];mon={x:far[0],y:far[1]};fala('Que barulho foi esse? Que estranho... parecia água pingando.')}
+  else fala(got===10?'Peguei todas! Preciso voltar para a bancada.':got===1?'Achei uma peça de ferro.':'Achei mais uma.');return false});
+ if(got===10&&Math.hypot(px-1.5,py-1.5)<.9)return fim(true,'O submarino fecha a escotilha no instante em que a onda derruba o farol.\n\nLá embaixo, as luzes do seu país ainda estão acesas. Alguém bate no casco.');
+ if(mon){const alvo=proximo(),dx=alvo.x-mon.x,dy=alvo.y-mon.y,d=Math.hypot(dx,dy)||1,visto=Math.abs(ang(mon))<.5&&ve(mon);
+  const vm=(1.15+got*.08)*(visto?.35:1)*dt;mon.a=Math.atan2(dy,dx);mon.p=(mon.p||0)+vm*9;mon.x+=dx/d*Math.min(vm,d);mon.y+=dy/d*Math.min(vm,d);
+  const dm=Math.hypot(mon.x-px,mon.y-py);if(dm<.5)return fim(false,'A água entrou nos seus pulmões. O faroleiro continua de serviço. Ele só não é mais você.');
+  if(ng)ng.gain.value=.015+Math.max(0,5-dm)*.025}
+ if(time<=0)return fim(false,'A onda chegou. O farol caiu sobre o porão.');
+ /* sonar */
+ const alvo=got<10?parts.reduce((m,p)=>Math.hypot(p.x-px,p.y-py)<Math.hypot(m.x-px,m.y-py)?p:m):{x:1.5,y:1.5};
+ const d=Math.hypot(alvo.x-px,alvo.y-py),r=ang(alvo);
+ $('s').textContent=(got<10?'ferro ':'bancada ')+(Math.abs(r)<.6?'▲':Math.abs(r)>2.5?'▼':r>0?'▶':'◀')+' '+Math.round(d*2)+'m';
+ bip-=dt;if(bip<0){bip=.3+d*.18;tom(got<10?900:500,.08,.03,'sine')}
+ $('n').textContent='Ferro '+got+'/10';$('t').textContent='Onda em '+(time/60|0)+':'+String(time%60|0).padStart(2,'0');
+}
+/* desenho */
+function ret(c,X,Y,w,h){x.fillStyle=c;x.fillRect(X,Y,w,h)}
+function afogado(o){
+ const fh=W/2/Math.tan(FOV/2),fx=Math.cos(o.a||0),fy=Math.sin(o.a||0),s=Math.sin(o.p||0)*.1,bolas=[];
+ const ver=([l,h,f])=>{const dx=o.x+fx*f-fy*l-px,dy=o.y+fy*f+fx*l-py,z=dx*Math.cos(a)+dy*Math.sin(a);return{z,X:W/2+(dy*Math.cos(a)-dx*Math.sin(a))/z*fh,Y:H/2+(.5-h)*H/z}};
+ const osso=(p,q,r,r2=r)=>{for(let i=0;i<=16;i++){const k=i/16,v=ver(p.map((n,j)=>n+(q[j]-n)*k));if(v.z>.15){v.r=(r+(r2-r)*k)*fh/v.z;bolas.push(v)}}};
+ for(const m of[-1,1]){const g=s*m;
+  osso([m*.05,.45,0],[m*.07,.23,g+.03],.028,.018);osso([m*.07,.23,g+.03],[m*.07,.01,g*1.6],.018,.012);
+  osso([m*.02,.73,.04],[m*.11,.71,.03],.022);osso([m*.11,.71,.03],[m*.15,.47,-g],.02,.015);osso([m*.15,.47,-g],[m*.14,.19,.06-g],.015,.012);
+  for(const d of[-.025,0,.025])osso([m*.14,.19,.06-g],[m*.14+d,.09,.09-g],.008,.003)}
+ osso([0,.45,0],[0,.73,.05],.033,.058);osso([0,.73,.05],[0,.83,.1],.02);osso([0,.86,.11],[0,.91,.12],.048,.042);
+ bolas.sort((p,q)=>q.z-p.z);
+ for(const b of bolas){const luz=Math.max(.45,1-b.z/11);
+  for(let X=Math.round(b.X-b.r);X<=b.X+b.r;X++){if(X<0||X>=W||b.z>=Z[X])continue;const u=(X-b.X)/Math.max(.5,b.r),c=Math.sqrt(Math.max(0,1-u*u)),t=luz*(.3+.7*c);
+   ret(`rgb(${125*t|0},${148*t|0},${132*t|0})`,X,b.Y-b.r*c,1,Math.max(1,2*b.r*c))}}
+ if(fx*(px-o.x)+fy*(py-o.y)>0)for(const m of[-1,1]){const e=ver([m*.022,.89,.16]),X=Math.round(e.X);if(e.z>.15&&e.z<Z[X])ret('#fbffe0',X,e.Y,Math.max(1,.012*fh/e.z),Math.max(1,.012*H/e.z))}
+}
+function sprite(o,tipo){const d=Math.hypot(o.x-px,o.y-py),r=ang(o);if(Math.abs(r)>1||d<.2)return;
+ const z=d*Math.cos(r),h=H/z,cx=W/2+Math.tan(r)/Math.tan(FOV/2)*W/2,base=H/2+h/2,luz=Math.max(.45,1-z/11);
+ const R=(c,u,v,w,q)=>{for(let X=cx+u*h|0;X<cx+(u+w)*h;X++)if(X>=0&&X<W&&z<Z[X])ret(c,X,base-v*h,1,q*h+1)};
+ const g=(r,v,b)=>`rgb(${r*luz|0},${v*luz|0},${b*luz|0})`;
+ if(tipo===0){R(g(190,100,50),-.14,.16,.28,.07);R(g(140,75,40),-.05,.25,.1,.2);R(g(230,160,90),-.1,.28,.06,.05)}
+ if(tipo===1)afogado(o);
+ if(tipo===2){const k=got/10;R(g(90,60,40),-.4,.12,.8,.12);if(got){R(g(150,120,70),-.35*k,.4,.7*k,.28)}if(got>6)R(g(170,140,80),-.08,.55,.16,.15)}}
+function draw(t){
+ ret('#121a17',0,0,W,H);
+ for(let y=H/2|0;y<H;y+=2){const k=(y-H/2)/(H/2);ret(`rgb(${20+45*k|0},${26+55*k|0},${23+48*k|0})`,0,y,W,2)}
+ for(let X=0;X<W;X++){
+  const r=a+Math.atan((X/W*2-1)*Math.tan(FOV/2)),cx=Math.cos(r),cy=Math.sin(r);
+  let i=px|0,j=py|0,lado=0;const ddx=Math.abs(1/cx),ddy=Math.abs(1/cy),si=cx<0?-1:1,sj=cy<0?-1:1;
+  let tx=(cx<0?px-i:i+1-px)*ddx,ty=(cy<0?py-j:j+1-py)*ddy;
+  do{if(tx<ty){tx+=ddx;i+=si;lado=0}else{ty+=ddy;j+=sj;lado=1}}while(!map[j][i]);
+  const d=lado?ty-ddy:tx-ddx,z=Z[X]=d*Math.cos(r-a),h=H/z;
+  let u=lado?px+d*cx:py+d*cy;u-=Math.floor(u);
+  const foco=1-.25*Math.abs(X/W*2-1),pisca=Math.random()<.004?.3:1;
+  const l=Math.max(.3,1-z/11)*foco*pisca*(lado?.75:1)*(u<.04||u>.96?.5:1)*(.85+.15*Math.sin(u*40+i*7+j));
+  ret(`rgb(${165*l|0},${185*l|0},${155*l|0})`,X,(H-h)/2,1,h);
+  for(const f of[.3,.62])ret(`rgba(0,0,0,.4)`,X,(H-h)/2+h*f,1,Math.max(1,h*.02))}
+ const s=parts.map(p=>[p,0]);s.push([{x:1.5,y:1.5},2]);if(mon)s.push([mon,1]);
+ s.sort((p,q)=>Math.hypot(q[0].x-px,q[0].y-py)-Math.hypot(p[0].x-px,p[0].y-py)).forEach(p=>sprite(...p));
+}
+function vhs(t){
+ for(let i=0;i<W*H/90;i++)ret(Math.random()<.5?'rgba(220,230,200,.13)':'rgba(0,0,0,.3)',rnd(W),rnd(H),1,1);
+ for(let y=0;y<H;y+=3)ret('rgba(0,0,0,.22)',0,y,W,1);
+ const y=(t/25)%(H+40)-20;ret('rgba(200,220,210,.05)',0,y,W,9);
+ if(Math.random()<.04){const Y=rnd(H-6);x.drawImage(cv,0,Y,W,5,rnd(14)-7,Y,W,5)}}
+function loop(t){const dt=Math.min(.05,(t-last)/1000||0);last=t;
+ if(state==='jogo')update(dt);
+ if(state==='cut')cutscene(dt);else if(map&&state==='jogo')draw(t);else{ret('#030604',0,0,W,H);const m=H*.72;for(let X=0;X<W;X+=2)ret('#0c1a18',X,m+Math.sin(X/11+t/600)*4,2,H)}
+ vhs(t);requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script></body></html>
